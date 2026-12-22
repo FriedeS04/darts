@@ -75,7 +75,7 @@ main{max-width:1240px;margin:auto;padding:16px 16px 40px}
 <style>
 .gtop{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:12px}
 .gtop h2{font-size:22px;margin-right:auto}
-.gtop button{padding:0 14px;background:var(--pan)}
+.gtop button{padding:0 16px;background:var(--key);border:1px solid var(--line);font-size:16px}
 .gw{display:grid;gap:14px}
 @media(min-width:880px){.gw{grid-template-columns:minmax(0,1fr) minmax(0,430px);align-items:start}}
 .cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
@@ -121,6 +121,29 @@ main{max-width:1240px;margin:auto;padding:16px 16px 40px}
 .bot{display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px;margin-top:6px}
 .bot button{min-height:52px;font:700 20px "Barlow Condensed",sans-serif;background:var(--bg)}
 .undo{width:100%;margin-top:8px;background:var(--bg)}
+.visits{display:none}
+@media(min-width:880px){
+.gtop{padding-top:6px}.gtop h2{font-size:26px}
+.cards{grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.cards.n1{grid-template-columns:1fr}.cards.n5,.cards.n6{grid-template-columns:repeat(3,minmax(0,1fr))}
+.card{padding:14px 18px;border-width:4px}
+.card .nm{font-size:24px}
+.rem{font-size:clamp(84px,10vw,168px);margin:2px 0 6px}
+.cards.n5 .rem,.cards.n6 .rem{font-size:clamp(64px,7vw,110px)}
+.card .mt{font-size:17px;gap:4px 16px}
+.card .ls{font-size:21px;font-weight:600}
+.legs i{width:14px;height:14px}
+.co{font-size:20px;padding:12px 18px;margin-top:12px}.co b{font-size:40px}
+.visits{display:block;background:var(--pan);border-radius:18px;padding:12px 16px;margin-top:12px}
+.visits h3{font-size:20px;margin-bottom:6px;color:var(--mut)}
+.visits table{width:100%;border-collapse:collapse;table-layout:fixed}
+.visits th{font:700 18px "Barlow Condensed",sans-serif;text-align:left;padding:4px 6px;border-bottom:2px solid var(--line);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.visits th:first-child,.visits td.vn{width:36px;color:var(--mut)}
+.visits td{padding:4px 6px;border-bottom:1px solid var(--line);font-size:15px}
+.visits td b{font:700 24px "Barlow Condensed",sans-serif;margin-right:8px}
+.visits td small{color:var(--mut)}
+.visits tr.new td{background:color-mix(in srgb,var(--hi) 12%,transparent)}
+}
 @media(max-width:600px){main{padding-top:10px}.title{font-size:32px}.card{padding:8px 10px}.rem{font-size:clamp(36px,11vw,64px)}.card .ls{font-size:13px}.disp .num{font-size:40px}.disp{margin:6px 0}.kp button{min-height:50px}.np button,.mods button,.bot button{min-height:46px}.slot{min-height:42px}.gtop{margin-bottom:8px}.gtop h2{font-size:18px}.co{margin-top:6px;padding:6px 12px}}
 .bot.b4{grid-template-columns:1fr 1fr}
 .bot .bust,.row2 .bust{background:var(--red);color:#fff}
@@ -244,6 +267,7 @@ function x01Turn(c,L,p,e){
   if(bust)rem=start;
   const scored=start-rem;
   L.inn[p]=inn;L.rem[p]=rem;L.turns[p]++;L.darts[p]+=used;
+  if(L.vis)L.vis[p].push({t:bust?'Bust':String(scored),r:rem});
   L.last[p]=(e.d&&e.d.length?e.d.slice(0,e.bust?e.d.length:used).map(lab).join(' ')+' · ':'')+(bust?'Bust':scored);
   return {scored,used,bust,won,dA,dH};
 }
@@ -255,6 +279,7 @@ function cricketTurn(c,L,p,e){
     if(Object.values(L.marks[p]).every(x=>x>=3)&&L.pts[p]>=Math.max(...L.pts))won=true;
   }
   L.turns[p]++;L.darts[p]+=used;
+  if(L.vis)L.vis[p].push({t:marks+' M',r:L.pts[p]});
   L.last[p]=e.d.slice(0,used).map(lab).join(' ')+' · '+marks+' Marks';
   return {marks,won,used,scored:0,bust:false,dA:0,dH:0};
 }
@@ -263,7 +288,7 @@ function replay(g){
   const c=g.cfg,n=g.pids.length;
   const S={leg:0,legWins:Array(n).fill(0),starter:0,cur:0,winner:null,legLog:[],st:g.pids.map(()=>blank())};
   let L;
-  const newLeg=()=>{L={rem:Array(n).fill(c.start),inn:Array(n).fill(c.inn!=='double'),marks:g.pids.map(()=>Object.fromEntries(CR.map(x=>[x,0]))),pts:Array(n).fill(0),turns:Array(n).fill(0),darts:Array(n).fill(0),last:Array(n).fill('')};S.cur=S.starter};
+  const newLeg=()=>{L={rem:Array(n).fill(c.start),inn:Array(n).fill(c.inn!=='double'),marks:g.pids.map(()=>Object.fromEntries(CR.map(x=>[x,0]))),pts:Array(n).fill(0),turns:Array(n).fill(0),darts:Array(n).fill(0),last:Array(n).fill(''),vis:g.pids.map(()=>[])};S.cur=S.starter};
   newLeg();
   for(const e of g.events){
     if(S.winner!==null)break;
@@ -602,11 +627,18 @@ function gameView(){
     <div class="bot ${x?'b4':''}"><button data-a="d" data-v="25">${mod===2?'Bull':'25'}</button><button data-a="d" data-v="0">Miss</button>${x?'<button class="bust" data-a="bust">Überworfen</button>':''}<button data-a="undo">⌫ Zurück</button></div>`;
   }
   return `<div class="gtop"><h2>${cfgLabel(c)}${legLabel(c)}</h2><button data-a="mstats">Statistik</button><button data-a="quit">Beenden</button></div>
-  <div class="gw"><div><div class="cards">${cards}</div>${co}${crk}</div>
+  <div class="gw"><div><div class="cards n${game.pids.length}">${cards}</div>${co}${crk}${visits(S)}</div>
   <div class="pad">${x&&!botTurn?segBtns('mode','',[['total','Summe eintippen'],['darts','Pro Dart']],prefs.input):''}${pad}
   ${inputMode==='total'&&!botTurn?'<div class="row2"><button class="bust" data-a="bust">Überworfen</button><button data-a="undo">Rückgängig</button></div>':''}</div></div>`;
 }
 
+function visits(S){
+  const V=S.L.vis||[],rows=Math.max(0,...V.map(v=>v.length));
+  if(!rows)return '';
+  let h='';
+  for(let k=rows-1;k>=Math.max(0,rows-12);k--)h+=`<tr${k===rows-1?' class="new"':''}><td class="vn">${k+1}</td>${V.map(v=>v[k]?`<td><b>${esc(v[k].t)}</b><small>${esc(v[k].r)}</small></td>`:'<td></td>').join('')}</tr>`;
+  return `<div class="visits"><h3>Aufnahmen in diesem Leg</h3><table><thead><tr><th></th>${game.pids.map(id=>`<th>${esc(pname(id))}</th>`).join('')}</tr></thead><tbody>${h}</tbody></table></div>`;
+}
 function playersView(){
   return `<h1 class="title">Spieler</h1><p class="sub">Gespeicherte Spieler bleiben auf diesem Gerät erhalten.</p><div class="sec">
   <form class="add" id="addf" style="margin-top:0"><input id="newp" maxlength="20" placeholder="Name eingeben" autocomplete="off" aria-label="Neuer Spieler"><button>Speichern</button></form>
