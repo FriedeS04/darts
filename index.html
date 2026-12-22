@@ -185,6 +185,43 @@ table.st td.top{color:var(--redt);font-weight:700}
 #toast.on{opacity:1}
 </style>
 
+<style>
+.co.off{display:none}
+@media(min-width:880px) and (min-height:600px){
+body.ingame{height:100vh;height:100dvh;display:flex;flex-direction:column;overflow:hidden}
+.ingame header{flex:none}.ingame #nav{visibility:hidden}
+.ingame .hd{padding:5px 16px;height:54px}
+.ingame main{flex:1;min-height:0;width:100%;padding:10px 16px;position:relative}
+.ingame .gtop{position:absolute;right:16px;left:290px;top:-54px;height:54px;margin:0;padding:0;z-index:2;color:#fff;flex-wrap:nowrap}
+.ingame .gtop h2{font-size:22px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ingame .gtop button{background:rgba(255,255,255,.18);color:#fff;border:0}
+.ingame .gw{height:100%;align-items:stretch;grid-template-rows:minmax(0,1fr)}
+.ingame .gl{display:flex;flex-direction:column;gap:10px;min-height:0}
+.ingame .cards{flex:3 1 0;min-height:0;grid-auto-rows:minmax(0,1fr);gap:10px}
+.ingame .cards.n3{grid-template-columns:repeat(3,minmax(0,1fr))}
+.ingame .card{container-type:size;padding:8px 16px;overflow:hidden;display:flex;flex-direction:column;justify-content:space-between}
+.ingame .card .nm{font-size:22px;line-height:1.2}
+.ingame .card .rem{font-size:84px;font-size:min(54cqh,40cqw,190px);line-height:.95;margin:0}
+.ingame .card .mt{font-size:16px;line-height:1.2;flex-wrap:nowrap;white-space:nowrap}
+.ingame .card .ls{font-size:19px;line-height:1.2;min-height:23px;margin:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ingame .co{flex:none;margin:0;height:58px;padding:0 18px;align-items:center;flex-wrap:nowrap;white-space:nowrap}
+.ingame .co.off{display:flex;background:var(--pan);color:var(--mut);font-size:17px}
+.ingame .crk{flex:none;margin:0}.ingame .crk td,.ingame .crk th{padding:2px 6px;line-height:1.25}
+.ingame .visits{flex:1 1 0;min-height:112px;margin:0;padding:6px 16px;overflow:auto}
+.ingame .cards.few~.visits{flex-grow:2}
+.ingame .visits h3{display:none}
+.ingame .visits th{position:sticky;top:-6px;background:var(--pan);padding:3px 6px}
+.ingame .visits td{padding:1px 6px}
+.ingame .pad{display:flex;flex-direction:column;gap:7px;min-height:0;padding:10px}
+.ingame .pad>*{flex:none;margin:0}
+.ingame .disp{padding:2px 14px}.ingame .disp .num{font-size:42px}
+.ingame .pad .kp,.ingame .pad .np{flex:1 1 0;min-height:0;grid-auto-rows:minmax(0,1fr);gap:7px}
+.ingame .kp button,.ingame .np button{min-height:0}
+.ingame .qk button{min-height:38px}
+.ingame .slots{gap:6px}
+}
+@media(min-width:880px) and (min-height:600px) and (max-height:740px){.ingame .qk button{min-height:33px}.ingame .pad{gap:5px}.ingame .row2 button{min-height:44px}}
+</style>
 <main id="main"></main>
 <div id="modal" hidden></div>
 <div id="toast" role="status"></div>
@@ -609,6 +646,7 @@ function gameView(){
     const left=inputMode==='darts'?3-pend.length:3,path=checkout(L.rem[cur],c.out);
     if(path&&path.length<=left&&!(P.r&&P.r.bust))co=`<div class="co">Checkout <b>${path.map(lab).join('  ')}</b></div>`;
   }
+  if(x&&!co)co='<div class="co off">Kein Checkout möglich</div>';
   const crk=x?'':`<table class="crk"><thead><tr><th></th>${game.pids.map(id=>`<th>${esc(pname(id))}</th>`).join('')}</tr></thead><tbody>${CR.map(n=>`<tr><td class="n">${n===25?'Bull':n}</td>${L.marks.map(M=>`<td>${markSym(M[n])}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
   let pad;
   const sumNow=pend.reduce((a,d)=>a+val(d),0);
@@ -627,7 +665,7 @@ function gameView(){
     <div class="bot ${x?'b4':''}"><button data-a="d" data-v="25">${mod===2?'Bull':'25'}</button><button data-a="d" data-v="0">Miss</button>${x?'<button class="bust" data-a="bust">Überworfen</button>':''}<button data-a="undo">⌫ Zurück</button></div>`;
   }
   return `<div class="gtop"><h2>${cfgLabel(c)}${legLabel(c)}</h2><button data-a="mstats">Statistik</button><button data-a="quit">Beenden</button></div>
-  <div class="gw"><div><div class="cards n${game.pids.length}">${cards}</div>${co}${crk}${visits(S)}</div>
+  <div class="gw"><div class="gl"><div class="cards n${game.pids.length}${game.pids.length<4?' few':''}">${cards}</div>${co}${crk}${x?visits(S):''}</div>
   <div class="pad">${x&&!botTurn?segBtns('mode','',[['total','Summe eintippen'],['darts','Pro Dart']],prefs.input):''}${pad}
   ${inputMode==='total'&&!botTurn?'<div class="row2"><button class="bust" data-a="bust">Überworfen</button><button data-a="undo">Rückgängig</button></div>':''}</div></div>`;
 }
@@ -655,6 +693,8 @@ function statsView(){
 }
 
 function render(){
+  const ig=view==='game'&&!!game;if(ig&&!document.body.classList.contains('ingame'))window.scrollTo(0,0);
+  document.body.classList.toggle('ingame',ig);
   document.querySelectorAll('#nav button').forEach(b=>b.setAttribute('aria-current',b.dataset.v===view));
   $('#main').innerHTML=view==='players'?playersView():view==='stats'?statsView():game?gameView():setupView();
   if(view!=='game')stopBot();else maybeBot();
