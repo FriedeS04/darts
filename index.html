@@ -160,6 +160,13 @@ table.st td.top{color:var(--redt);font-weight:700}
 .pl{display:flex;align-items:center;gap:8px;padding:10px 0;border-bottom:1px solid var(--line)}
 .pl .pn{flex:1;font-weight:700;font-size:18px;overflow-wrap:anywhere}
 .pl small{display:block;color:var(--mut);font-weight:500;font-size:13px}
+.pl{flex-wrap:wrap}.pl .pn{flex:1 1 170px!important}
+.fg{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px}
+.fg button{background:var(--bg);font:700 20px "Barlow Condensed",sans-serif;min-height:48px;position:relative}
+.fg button[data-f="25"]{grid-column:1/-1}
+.fg button[aria-pressed=true]{background:var(--grn);color:#fff}
+.fg i{position:absolute;top:3px;right:6px;font:700 13px Barlow,sans-serif}
+.co .alt{margin-left:auto;font-size:16px;font-weight:600}
 .pl button{padding:0 12px;background:var(--bg);font-size:14px}
 .hist{display:grid;gap:8px}
 .hi{background:var(--bg);border-radius:12px;padding:10px 12px;font-size:14px}
@@ -272,10 +279,39 @@ function checkout(rem,out){
   let best=null,bs=1e9;const fin=finList(out);
   if(rem>=1&&rem<=180){
     for(const f of fin)if(val(f)===rem){best=[f];break}
-    if(!best)ORD.forEach((a,i)=>fin.forEach((f,j)=>{if(val(a)+val(f)===rem){const sc=i+j*8;if(sc<bs){bs=sc;best=[a,f]}}}));
-    if(!best)ORD.forEach((a,i)=>{const r1=rem-val(a);if(r1<2)return;ORD.forEach((b,k2)=>{const r2=r1-val(b);if(r2<1||r2>60)return;fin.forEach((f,j)=>{if(val(f)===r2){const sc=i+k2+j*8;if(sc<bs){bs=sc;best=[a,b,f]}}})})});
+    if(!best)ORD.forEach((a,i)=>fin.forEach((f,j)=>{if(val(a)+val(f)===rem){const sc=dcost(a)+j*.3;if(sc<bs){bs=sc;best=[a,f]}}}));
+    if(!best)ORD.forEach((a,i)=>{const r1=rem-val(a);if(r1<2)return;ORD.forEach((b,k2)=>{const r2=r1-val(b);if(r2<1||r2>60)return;fin.forEach((f,j)=>{if(val(f)===r2){const sc=dcost(a)+dcost(b)+j*.3;if(sc<bs){bs=sc;best=[a,b,f]}}})})});
   }
   return coCache[k]=best;
+}
+
+/* Wege auf ein Lieblingsdoppel: Kosten je Dart = wie schwer das Feld zu treffen ist */
+const cleanFav=f=>Array.isArray(f)?[...new Set(f.map(Number))].filter(n=>(n>=1&&n<=20&&Number.isInteger(n))||n===25).slice(0,3):undefined;
+const dcost=d=>d.s===25?(d.m===2?9:4):d.m===2?10:d.m===3?(d.s>=16?4+(20-d.s)*.15:5.5+(15-d.s)*.1):1+(20-d.s)*.03;
+const favLab=f=>f===25?'Bull':'D'+f;
+const favCache={};
+function favRoute(rem,favs,left){
+  const k=[rem,left,...favs].join();if(k in favCache)return favCache[k];
+  let best=null,bs=1e9;
+  const take=(path,i)=>{const sc=path.slice(0,-1).reduce((a,d)=>a+dcost(d),0)+path.length*2+i*2;if(sc<bs){bs=sc;best=path}};
+  favs.forEach((f,i)=>{
+    const F={s:f,m:2},need=rem-f*2;
+    if(need===0)take([F],i);
+    if(need>0&&left>=2)for(const a of ORD)if(val(a)===need)take([a,F],i);
+    if(need>1&&left>=3)for(const a of ORD)for(const b of ORD)if(val(a)>=val(b)&&val(a)+val(b)===need)take([a,b,F],i);
+  });
+  return favCache[k]=best;
+}
+/* main = großer Vorschlag, alt = zweiter Weg klein daneben */
+function suggest(rem,out,favs,left){
+  let std=checkout(rem,out);if(std&&std.length>left)std=null;
+  const fav=favs&&favs.length&&out!=='single'?favRoute(rem,favs,left):null;
+  if(!fav)return {main:std};
+  if(!std)return {main:fav,star:true};
+  if(fav.map(lab).join()===std.map(lab).join())return {main:fav,star:true};
+  const hard=p=>p.slice(0,-1).some(d=>d.m===2);
+  if(fav.length>1&&((std.length===1&&std[0].s!==25)||(hard(fav)&&!hard(std))))return {main:std,alt:fav,altStar:true};
+  return {main:fav,star:true,alt:std};
 }
 
 /* ---------- Spiel-Logik ---------- */
@@ -506,7 +542,7 @@ async function findGist(){
   return '';
 }
 const byId=(a,b)=>a.id<b.id?-1:a.id>b.id?1:0;
-const payload=()=>({app:'we-love-the-darts',v:1,players:players.map(({id,name,sd,u})=>({id,name,sd,u})).sort(byId),history:history.slice().sort((a,b)=>(b.t||0)-(a.t||0)||byId(a,b)),deleted:[...dels].sort(),histCut});
+const payload=()=>({app:'we-love-the-darts',v:1,players:players.map(({id,name,sd,u,fav})=>({id,name,sd,u,fav})).sort(byId),history:history.slice().sort((a,b)=>(b.t||0)-(a.t||0)||byId(a,b)),deleted:[...dels].sort(),histCut});
 function merge(R){
   if(!R||typeof R!=='object'||Array.isArray(R))throw new SyntaxError('bad');
   dels=[...new Set([...dels,...(R.deleted||[])])];
@@ -515,8 +551,8 @@ function merge(R){
   for(const rp of R.players||[]){
     if(!rp||!rp.id)continue;
     const lp=map.get(rp.id);
-    if(!lp){map.set(rp.id,{id:rp.id,name:String(rp.name||'?'),sd:rp.sd||{},u:rp.u||1});continue}
-    if((rp.u||0)>(lp.u||0)){lp.name=String(rp.name||lp.name);lp.u=rp.u}
+    if(!lp){map.set(rp.id,{id:rp.id,name:String(rp.name||'?'),sd:rp.sd||{},u:rp.u||1,fav:cleanFav(rp.fav)});continue}
+    if((rp.u||0)>(lp.u||0)){lp.name=String(rp.name||lp.name);lp.fav=cleanFav(rp.fav)||lp.fav;lp.u=rp.u}
     for(const [k,st] of Object.entries(rp.sd||{}))if(!lp.sd[k]||(st.games||0)>(lp.sd[k].games||0))lp.sd[k]=st;
   }
   players=[...map.values()].filter(p=>!dels.includes(p.id));
@@ -525,6 +561,7 @@ function merge(R){
     const k=p.name.trim().toLowerCase(),keep=byName[k];
     if(!keep){byName[k]=p;continue}
     for(const [dk,st] of Object.entries(p.sd||{}))if(!keep.sd[dk]||(st.games||0)>(keep.sd[dk].games||0))keep.sd[dk]=st;
+    if(!(keep.fav&&keep.fav.length))keep.fav=p.fav;
     dels.push(p.id);
     prefs.sel=prefs.sel.map(id=>id===p.id?keep.id:id).filter((id,i,a)=>a.indexOf(id)===i);
     if(game)game.pids=game.pids.map(id=>id===p.id?keep.id:id);
@@ -643,8 +680,8 @@ function gameView(){
   }).join('');
   let co='';
   if(x&&S.winner===null&&L.inn[cur]){
-    const left=inputMode==='darts'?3-pend.length:3,path=checkout(L.rem[cur],c.out);
-    if(path&&path.length<=left&&!(P.r&&P.r.bust))co=`<div class="co">Checkout <b>${path.map(lab).join('  ')}</b></div>`;
+    const left=inputMode==='darts'?3-pend.length:3,cp=players.find(p=>p.id===game.pids[cur]),g=suggest(L.rem[cur],c.out,cp&&cp.fav,left);
+    if(g.main&&!(P.r&&P.r.bust))co=`<div class="co">Checkout <b>${g.main.map(lab).join('  ')}${g.star?' ★':''}</b>${g.alt?`<span class="alt">${g.altStar?'★ Dein Doppel':g.alt.length<g.main.length?'Kürzer':'Standard'}: ${g.alt.map(lab).join(' ')}</span>`:''}</div>`;
   }
   if(x&&!co)co='<div class="co off">Kein Checkout möglich</div>';
   const crk=x?'':`<table class="crk"><thead><tr><th></th>${game.pids.map(id=>`<th>${esc(pname(id))}</th>`).join('')}</tr></thead><tbody>${CR.map(n=>`<tr><td class="n">${n===25?'Bull':n}</td>${L.marks.map(M=>`<td>${markSym(M[n])}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
@@ -680,7 +717,7 @@ function visits(S){
 function playersView(){
   return `<h1 class="title">Spieler</h1><p class="sub">Gespeicherte Spieler bleiben auf diesem Gerät erhalten.</p><div class="sec">
   <form class="add" id="addf" style="margin-top:0"><input id="newp" maxlength="20" placeholder="Name eingeben" autocomplete="off" aria-label="Neuer Spieler"><button>Speichern</button></form>
-  ${players.length?players.map(p=>{const s=pstats(p);return `<div class="pl"><div class="pn">${esc(p.name)}<small>${s.games} Spiele · ${s.wins} Siege${s.botG?' · gegen Computer '+s.botW+'/'+s.botG:''} · Ø ${avg(s.pts,s.darts)}</small></div><button data-a="ren" data-id="${esc(p.id)}">Umbenennen</button><button data-a="del" data-id="${esc(p.id)}">Löschen</button></div>`}).join(''):'<p class="empty">Noch keine Spieler.</p>'}
+  ${players.length?players.map(p=>{const s=pstats(p);return `<div class="pl"><div class="pn">${esc(p.name)}<small>${s.games} Spiele · ${s.wins} Siege${s.botG?' · gegen Computer '+s.botW+'/'+s.botG:''} · Ø ${avg(s.pts,s.darts)}${p.fav&&p.fav.length?'<br>★ '+p.fav.map(favLab).join(', '):''}</small></div><button data-a="fav" data-id="${esc(p.id)}">Lieblingsdoppel</button><button data-a="ren" data-id="${esc(p.id)}">Umbenennen</button><button data-a="del" data-id="${esc(p.id)}">Löschen</button></div>`}).join(''):'<p class="empty">Noch keine Spieler.</p>'}
   </div>${syncView()}`;
 }
 function statsView(){
@@ -700,6 +737,13 @@ function render(){
   if(view!=='game')stopBot();else maybeBot();
 }
 
+function favModal(p){
+  let sel=(p.fav||[]).slice();
+  const grid=()=>R(20,1).reverse().concat(25).map(n=>{const i=sel.indexOf(n);return `<button data-f="${n}" aria-pressed="${i>=0}">${favLab(n)}${i>=0?`<i>${i+1}</i>`:''}</button>`}).join('');
+  modal(`<h3>Lieblingsdoppel</h3><p>${esc(p.name)}: bis zu drei Doppel antippen, das liebste zuerst. Die Checkout-Wege führen dann dorthin.</p><div class="fg">${grid()}</div>`,[{t:'Abbrechen'},{t:'Speichern',cls:'pri',f:()=>{p.fav=sel;p.u=Date.now();save();schedulePush();render()}}]);
+  const g=$('#modal .fg');
+  g.addEventListener('click',e=>{const b=e.target.closest('[data-f]');if(!b)return;const n=+b.dataset.f,i=sel.indexOf(n);if(i>=0)sel.splice(i,1);else if(sel.length<3)sel.push(n);else return toast('Höchstens drei Doppel');g.innerHTML=grid()});
+}
 function addPlayer(name){
   name=name.trim();
   if(!name)return false;
@@ -759,6 +803,7 @@ document.addEventListener('click',e=>{
   else if(a==='bust'){if(!game||game.cfg.game!=='x01')return;const S0=replay(game);if(S0.winner!==null||botTurnNow(S0))return;commit(prefs.input==='darts'&&pend.length?{bust:true,d:pend.slice()}:{bust:true});return toast('Überworfen – keine Punkte')}
   else if(a==='mstats'){const S=replay(game);return modal(`<h3>Statistik</h3><p>${cfgLabel(game.cfg)} · Legs ${S.legWins.join(':')}</p>${statTable(game.pids.map(pname),S.st,[],rowsFor(game.cfg))}`,[{t:'Schließen',cls:'pri'}])}
   else if(a==='quit')return modal('<h3>Spiel beenden?</h3><p>Das laufende Spiel wird ohne Statistik verworfen.</p>',[{t:'Weiterspielen'},{t:'Beenden',cls:'pri',f:()=>{stopBot();game=null;pend=[];save();render()}}]);
+  else if(a==='fav')return favModal(players.find(x=>x.id===b.dataset.id));
   else if(a==='ren'){const p=players.find(x=>x.id===b.dataset.id);return modal(`<h3>Umbenennen</h3><input id="rn" maxlength="20" value="${esc(p.name)}" aria-label="Name">`,[{t:'Abbrechen'},{t:'Speichern',cls:'pri',f:m=>{const n=m.querySelector('#rn').value.trim();if(!n)return false;if(players.some(x=>x!==p&&x.name.toLowerCase()===n.toLowerCase())){toast('Name existiert schon');return false}p.name=n;p.u=Date.now();save();schedulePush();render()}}])}
   else if(a==='del'){const p=players.find(x=>x.id===b.dataset.id);return modal(`<h3>${esc(p.name)} löschen?</h3><p>Der Spieler und seine Statistik werden entfernt.</p>`,[{t:'Abbrechen'},{t:'Löschen',cls:'pri',f:()=>{players=players.filter(x=>x!==p);dels.push(p.id);prefs.sel=prefs.sel.filter(id=>id!==p.id);save();schedulePush();render()}}])}
   else if(a==='syncnow')return syncNow();
