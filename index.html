@@ -160,6 +160,7 @@ table.st td.top{color:var(--redt);font-weight:700}
 .pl{display:flex;align-items:center;gap:8px;padding:10px 0;border-bottom:1px solid var(--line)}
 .pl .pn{flex:1;font-weight:700;font-size:18px;overflow-wrap:anywhere}
 .pl small{display:block;color:var(--mut);font-weight:500;font-size:13px}
+.mv{display:flex;gap:4px}.mv button{min-width:44px;padding:0!important}.mv button:disabled{opacity:.3}
 .pl{flex-wrap:wrap}.pl .pn{flex:1 1 170px!important}
 .fg{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px}
 .fg button{background:var(--bg);font:700 20px "Barlow Condensed",sans-serif;min-height:48px;position:relative}
@@ -305,6 +306,7 @@ table.dp-cmp td small{display:block;font-size:14px;line-height:1.3;font-weight:5
 .rank{display:flex;flex-wrap:wrap;gap:4px 18px;font-size:18px}
 .co .alt{margin-left:auto;font-size:16px;font-weight:600}
 .pl button{padding:0 12px;background:var(--bg);font-size:14px}
+@media(max-width:600px){.pl button{padding:0 9px}.pl{gap:6px}.pl .pn{flex-basis:210px!important}.pl>button{flex:1 1 auto}}
 .hist{display:grid;gap:8px}
 .hi{background:var(--bg);border-radius:12px;padding:10px 12px;font-size:14px}
 .hi b{font-size:16px}
@@ -402,6 +404,13 @@ function pstats(p){
   }
   return r;
 }
+/* Reihenfolge der Spieler, gilt für Spieler-, Statistik- und Startseite */
+function sorted(){
+  const m=prefs.sort||'games',v=new Map(players.map(p=>{const x=pstats(p);return [p.id,{g:x.games+x.botG,a:x.darts?x.pts/x.darts:-1}]}));
+  const nm=(a,b)=>a.name.localeCompare(b.name,'de',{sensitivity:'base'}),o=prefs.order||[],ix=p=>{const i=o.indexOf(p.id);return i<0?1e6:i};
+  const g=(a,b)=>v.get(b.id).g-v.get(a.id).g||nm(a,b);
+  return players.slice().sort(m==='name'?nm:m==='avg'?(a,b)=>v.get(b.id).a-v.get(a.id).a||g(a,b):m==='own'?(a,b)=>ix(a)-ix(b)||g(a,b):g);
+}
 function toast(t){const e=$('#toast');e.textContent=t;e.classList.add('on');clearTimeout(toast.h);toast.h=setTimeout(()=>e.classList.remove('on'),1800)}
 
 /* ---------- Checkout-Rechner ---------- */
@@ -441,7 +450,63 @@ function favRoute(rem,favs,left){
   return favCache[k]=best;
 }
 /* main = großer Vorschlag, alt = zweiter Weg klein daneben */
-function suggest(rem,out,favs,left){
+/* Lernende Checkouts: Die App kennt je Doppel Versuche und Treffer (nur „Pro Dart“). Daraus schätzt sie, welcher Weg
+   bei diesem Spieler am ehesten klappt. Wenige Versuche zählen nur schwach, damit Zufallstreffer nichts verdrehen. */
+const LEARN_MIN=30;
+const learnC={};
+function learnModel(p){
+  if(!p)return null;
+  const D=deepStats(p).dbl||{},ck=p.id+JSON.stringify(D)+pstats(p).pts;if(learnC.k===ck)return learnC.m;
+  const at=Object.values(D).reduce((a,x)=>a+(x[0]||0),0),s=pstats(p);
+  const hit=Object.values(D).reduce((a,x)=>a+(x[1]||0),0),p0=(hit+2.5)/(at+25),A=s.darts?s.pts/s.darts*3:45,d={};
+  DPREF.forEach((x,i)=>{const q=D[x.s]||[0,0],b=p0*(x.s===25?.4:1)*(1-.006*i);d[x.s]=(( q[1]||0)+20*b)/((q[0]||0)+20)});
+  learnC.k=ck;
+  return learnC.m={D,at,ok:at>=LEARN_MIN,d,p0,memo:{},S:Math.min(.95,.5+A/150),T:Math.min(.45,Math.max(.04,p0*.8))};
+}
+const learnP=(M,x)=>x.m===2?M.d[x.s]:x.m===3?M.T*(x.s>=16?1:.9):x.s===25?Math.min(.35,.06+M.T*1.2):M.S;
+/* Chance, mit den übrigen Darts auszuchecken, Dart für Dart gerechnet: Treffer, sonst oft die Single daneben im selben Feld */
+function learnQ(M,rem,left,x){
+  const v=rem-val(x),p=learnP(M,x);
+  if(v===0)return x.m===2?p+(1-p)*(x.s===25?.2:.35)*learnV(M,rem-x.s,left-1)+(1-p)*(x.s===25?.8:.65)*learnV(M,rem,left-1):0;
+  if(left<2)return 0;
+  return (v>1?p*learnV(M,v,left-1):0)+(x.m>1?(1-p)*(x.m===3?.65:.35)*learnV(M,rem-x.s,left-1):0);
+}
+const LT=[...DPREF,...ORD.filter(x=>x.m!==2)];
+/* Doppel nur zum Ausmachen, Bull zum Stellen erst bei hohen Resten */
+const learnOk=(rem,x)=>x.m!==2||val(x)===rem||(x.s===25&&rem>110);
+function learnV(M,rem,left){
+  if(left<1||rem<2||rem>170)return 0;
+  const k=rem*4+left;if(k in M.memo)return M.memo[k];
+  let b=0;for(const x of LT)if(val(x)<=rem&&learnOk(rem,x)){const q=learnQ(M,rem,left,x);if(q>b)b=q}
+  return M.memo[k]=b;
+}
+/* Weg, wenn jeder Dart sitzt; vom üblichen Dart wird nur abgewichen, wenn es sich klar lohnt (10 %) */
+function learnRoute(M,rem,left){
+  const path=[];
+  while(rem>0&&left>0){
+    const st=checkout(rem,'double'),f=st&&st.length<=left?st[0]:null;let best=null,bs=0;
+    for(const x of LT)if(val(x)<=rem&&learnOk(rem,x)&&(val(x)===rem?x.m===2:learnV(M,rem-val(x),left-1)>0)){const q=learnQ(M,rem,left,x)-dcost(x)*1e-5;if(q>bs){bs=q;best=x}}
+    if(!best)return null;
+    if(f&&learnQ(M,rem,left,f)*1.1>=bs)best=f;
+    path.push(best);rem-=val(best);left--;
+  }
+  return rem===0?path:null;
+}
+function learnText(p){
+  const M=learnModel(p);
+  if(!M.ok)return 'Checkouts lernen mit: '+M.at+' von '+LEARN_MIN+' Doppelversuchen';
+  const t=Object.keys(M.d).map(Number).filter(n=>((M.D[n]||[])[0]||0)>=5&&M.D[n][1]).sort((a,b)=>M.d[b]-M.d[a]).slice(0,2);
+  return 'Checkouts angepasst'+(t.length?', am stärksten: '+t.map(favLab).join(', '):'');
+}
+function suggest(rem,out,favs,left,p){
+  if(!(favs&&favs.length)&&out==='double'&&p){
+    const M=learnModel(p);let std=checkout(rem,out);if(std&&std.length>left)std=null;
+    if(M.ok){
+      const own=learnRoute(M,rem,left);
+      if(own&&(!std||own.map(lab).join()!==std.map(lab).join()))return {main:own,alt:std||undefined,learned:true};
+    }
+    return {main:std};
+  }
   let std=checkout(rem,out);if(std&&std.length>left)std=null;
   const fav=favs&&favs.length&&out!=='single'?favRoute(rem,favs,left):null;
   if(!fav)return {main:std};
@@ -1140,7 +1205,7 @@ function dpTabCmp(p,s,D,ps){
 }
 
 function deepView(){
-  const ps=players.filter(p=>{const x=pstats(p);return x.games||x.botG});
+  const ps=sorted().filter(p=>{const x=pstats(p);return x.games||x.botG});
   if(!ps.length)return '<div class="dp"><section class="sec dp-sec"><p class="empty">Noch keine abgeschlossenen Spiele. Nach dem ersten Spiel stehen hier deine Werte.</p></section></div>';
   const p=ps.find(x=>x.id===dpP)||ps[0],s=pstats(p),D=dpData(p);
   const body={form:dpTabForm,score:dpTabScore,hit:dpTabHit,dbl:dpTabDbl,legs:dpTabLegs,cmp:dpTabCmp}[dpTab](p,s,D,ps);
@@ -1322,7 +1387,7 @@ function installView(){
 function setupView(){
   const x=prefs.game==='x01';
   const gm=x?String(prefs.start):'cricket';
-  const chips=players.length?`<div class="chips">${players.map(p=>{const i=prefs.sel.indexOf(p.id);return `<button class="chip" data-a="sel" data-id="${esc(p.id)}" aria-pressed="${i>=0}">${i>=0?`<b>${i+1}</b>`:''}${esc(p.name)}</button>`}).join('')}</div>`:'<p class="empty">Noch keine Spieler gespeichert – leg unten den ersten an.</p>';
+  const chips=players.length?`<div class="chips">${sorted().map(p=>{const i=prefs.sel.indexOf(p.id);return `<button class="chip" data-a="sel" data-id="${esc(p.id)}" aria-pressed="${i>=0}">${i>=0?`<b>${i+1}</b>`:''}${esc(p.name)}</button>`}).join('')}</div>`:'<p class="empty">Noch keine Spieler gespeichert – leg unten den ersten an.</p>';
   return `<h1 class="title">Neues Spiel</h1><p class="sub">501 mit Double Out ist voreingestellt. Die Reihenfolge der Spieler ergibt sich aus der Auswahl.</p>
   <div class="hero"><div class="sec"><h2>Modus</h2>
   ${segBtns('gm','',[['301','301'],['501','501'],['701','701'],['cricket','Cricket']],gm)}
@@ -1352,8 +1417,8 @@ function gameView(){
   }).join('');
   let co='';
   if(x&&S.winner===null&&L.inn[cur]){
-    const left=inputMode==='darts'?3-pend.length:3,cp=players.find(p=>p.id===game.pids[cur]),g=suggest(L.rem[cur],c.out,cp&&cp.fav,left);
-    if(g.main&&!(P.r&&P.r.bust))co=`<div class="co">Checkout <b>${g.main.map(lab).join('  ')}${g.star?' ★':''}</b>${g.alt?`<span class="alt">${g.altStar?'★ Dein Doppel':g.alt.length<g.main.length?'Kürzer':'Standard'}: ${g.alt.map(lab).join(' ')}</span>`:''}</div>`;
+    const left=inputMode==='darts'?3-pend.length:3,cp=players.find(p=>p.id===game.pids[cur]),g=suggest(L.rem[cur],c.out,cp&&cp.fav,left,cp);
+    if(g.main&&!(P.r&&P.r.bust))co=`<div class="co">${g.learned?'Dein Weg':'Checkout'} <b>${g.main.map(lab).join('  ')}${g.star?' ★':''}</b>${g.alt?`<span class="alt">${g.altStar?'★ Dein Doppel':g.alt.length<g.main.length?'Kürzer':'Standard'}: ${g.alt.map(lab).join(' ')}</span>`:''}</div>`;
   }
   if(x&&!co)co='<div class="co off">Kein Checkout möglich</div>';
   const crk=x?'':`<table class="crk"><thead><tr><th></th>${game.pids.map(id=>`<th>${esc(pname(id))}</th>`).join('')}</tr></thead><tbody>${CR.map(n=>`<tr><td class="n">${n===25?'Bull':n}</td>${L.marks.map(M=>`<td>${markSym(M[n])}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
@@ -1389,12 +1454,13 @@ function visits(S){
 function playersView(){
   return `<h1 class="title">Spieler</h1><p class="sub">Gespeicherte Spieler bleiben auf diesem Gerät erhalten.</p><div class="sec">
   <form class="add" id="addf" style="margin-top:0"><input id="newp" maxlength="20" placeholder="Name eingeben" autocomplete="off" aria-label="Neuer Spieler"><button>Speichern</button></form>
-  ${players.length?players.map(p=>{const s=pstats(p);return `<div class="pl"><div class="pn">${esc(p.name)}<small>${s.games} Spiele · ${s.wins} Siege${s.botG?' · gegen Computer '+s.botW+'/'+s.botG:''} · Ø ${avg(s.pts,s.darts)}${p.fav&&p.fav.length?'<br>★ '+p.fav.map(favLab).join(', '):''}</small></div><button data-a="fav" data-id="${esc(p.id)}">Lieblingsdoppel</button><button data-a="ren" data-id="${esc(p.id)}">Umbenennen</button><button data-a="del" data-id="${esc(p.id)}">Löschen</button></div>`}).join(''):'<p class="empty">Noch keine Spieler.</p>'}
+  ${players.length>1?`<div class="lbl">Sortieren nach</div>${segBtns('sort','',[['games','Spiele'],['avg','Ø'],['name','Name'],['own','Eigene']],prefs.sort||'games')}<p class="note" style="margin-top:6px">Gilt auch für die Statistik und die Spielerauswahl.${prefs.sort==='own'?' Mit den Pfeilen verschiebst du die Spieler.':''}</p>`:''}
+  ${players.length?sorted().map((p,i,all)=>{const s=pstats(p);return `<div class="pl">${prefs.sort==='own'&&all.length>1?`<div class="mv"><button data-a="mv" data-v="-1" data-id="${esc(p.id)}" aria-label="${esc(p.name)} nach oben"${i?'':' disabled'}>▲</button><button data-a="mv" data-v="1" data-id="${esc(p.id)}" aria-label="${esc(p.name)} nach unten"${i<all.length-1?'':' disabled'}>▼</button></div>`:''}<div class="pn">${esc(p.name)}<small>${s.games} Spiele · ${s.wins} Siege${s.botG?' · gegen Computer '+s.botW+'/'+s.botG:''} · Ø ${avg(s.pts,s.darts)}<br>${p.fav&&p.fav.length?'★ '+p.fav.map(favLab).join(', '):learnText(p)}</small></div><button data-a="fav" data-id="${esc(p.id)}">Lieblingsdoppel</button><button data-a="ren" data-id="${esc(p.id)}">Umbenennen</button><button data-a="del" data-id="${esc(p.id)}">Löschen</button></div>`}).join(''):'<p class="empty">Noch keine Spieler.</p>'}
   </div>${syncView()}`;
 }
 function statsView(){
   const sw=`<div class="seg statsw"><button data-a="stsw" data-v="0" aria-pressed="${!deep}">Überblick</button><button data-a="stsw" data-v="1" aria-pressed="${deep}">Statistiken für Nerds</button></div>`;
-  const ps=players.filter(p=>{const x=pstats(p);return x.games||x.botG});
+  const ps=sorted().filter(p=>{const x=pstats(p);return x.games||x.botG});
   const extra=[['Spiele',s=>s.games,s=>s.games],['Siege',s=>s.games?s.wins+' ('+Math.round(s.wins/s.games*100)+' %)':'–',s=>s.games?s.wins/s.games:-1],['Legs gewonnen',s=>s.legs,s=>s.legs],['Siege gegen Computer',s=>s.botG?s.botW+' von '+s.botG:'–',s=>s.botG?s.botW/s.botG:-1]];
   return `<h1 class="title">Statistik</h1>${sw}${deep?deepView():`<p class="sub">Alle abgeschlossenen Spiele. Der beste Wert jeder Zeile ist rot markiert. Spiele gegen den Computer zählen bei Spielen und Siegen getrennt.</p>
   <div class="sec">${ps.length?statTable(ps.map(p=>p.name),ps.map(pstats),extra):'<p class="empty">Noch keine abgeschlossenen Spiele.</p>'}
@@ -1413,7 +1479,7 @@ function render(){
 function favModal(p){
   let sel=(p.fav||[]).slice();
   const grid=()=>R(20,1).reverse().concat(25).map(n=>{const i=sel.indexOf(n);return `<button data-f="${n}" aria-pressed="${i>=0}">${favLab(n)}${i>=0?`<i>${i+1}</i>`:''}</button>`}).join('');
-  modal(`<h3>Lieblingsdoppel</h3><p>${esc(p.name)}: bis zu drei Doppel antippen, das liebste zuerst. Die Checkout-Wege führen dann dorthin.</p><div class="fg">${grid()}</div>`,[{t:'Abbrechen'},{t:'Speichern',cls:'pri',f:()=>{p.fav=sel;p.u=Date.now();save();schedulePush();render()}}]);
+  modal(`<h3>Lieblingsdoppel</h3><p>${esc(p.name)}: bis zu drei Doppel antippen, das liebste zuerst. Die Checkout-Wege führen dann dorthin.</p><p class="note">Ohne Auswahl lernt die App selbst: Sie merkt sich bei „Pro Dart“, welche Doppel du triffst, und schlägt ab ${LEARN_MIN} Doppelversuchen passende Wege vor. Bisher sind es ${learnModel(p).at}.</p><div class="fg">${grid()}</div>`,[{t:'Abbrechen'},...(sel.length?[{t:'Automatisch',f:()=>{p.fav=[];p.u=Date.now();save();schedulePush();render()}}]:[]),{t:'Speichern',cls:'pri',f:()=>{p.fav=sel;p.u=Date.now();save();schedulePush();render()}}]);
   const g=$('#modal .fg');
   g.addEventListener('click',e=>{const b=e.target.closest('[data-f]');if(!b)return;const n=+b.dataset.f,i=sel.indexOf(n);if(i>=0)sel.splice(i,1);else if(sel.length<3)sel.push(n);else return toast('Höchstens drei Doppel');g.innerHTML=grid()});
 }
@@ -1492,6 +1558,8 @@ document.addEventListener('click',e=>{
   else if(a==='mstats'){const S=replay(game);return modal(`<h3>Statistik</h3><p>${cfgLabel(game.cfg)} · Legs ${S.legWins.join(':')}</p>${statTable(game.pids.map(pname),S.st,[],rowsFor(game.cfg))}`,[{t:'Schließen',cls:'pri'}])}
   else if(a==='quit'&&replay(game).place.length){const S=replay(game);return modal(`<h3>Spiel beenden?</h3><p>${esc(pname(game.pids[S.place[0]]))} hat gewonnen. Ergebnis und Statistik werden gespeichert, die offenen Plätze bleiben offen.</p>`,[{t:'Weiterspielen'},{t:'Beenden',cls:'pri',f:()=>{stopBot();pend=[];saveMatch(S);game=null;save();render()}}])}
   else if(a==='quit')return modal('<h3>Spiel beenden?</h3><p>Das laufende Spiel wird ohne Statistik verworfen.</p>',[{t:'Weiterspielen'},{t:'Beenden',cls:'pri',f:()=>{stopBot();game=null;pend=[];save();render()}}]);
+  else if(a==='sort'){if(v==='own'&&!(prefs.order||[]).length)prefs.order=sorted().map(p=>p.id);prefs.sort=v}
+  else if(a==='mv'){const o=sorted().map(p=>p.id),i=o.indexOf(b.dataset.id),j=i+ +v;if(j>=0&&j<o.length){[o[i],o[j]]=[o[j],o[i]];prefs.order=o}}
   else if(a==='fav')return favModal(players.find(x=>x.id===b.dataset.id));
   else if(a==='ren'){const p=players.find(x=>x.id===b.dataset.id);return modal(`<h3>Umbenennen</h3><input id="rn" maxlength="20" value="${esc(p.name)}" aria-label="Name">`,[{t:'Abbrechen'},{t:'Speichern',cls:'pri',f:m=>{const n=m.querySelector('#rn').value.trim();if(!n)return false;if(players.some(x=>x!==p&&x.name.toLowerCase()===n.toLowerCase())){toast('Name existiert schon');return false}p.name=n;p.u=Date.now();save();schedulePush();render()}}])}
   else if(a==='del'){const p=players.find(x=>x.id===b.dataset.id);return modal(`<h3>${esc(p.name)} löschen?</h3><p>Der Spieler und seine Statistik werden entfernt.</p>`,[{t:'Abbrechen'},{t:'Löschen',cls:'pri',f:()=>{players=players.filter(x=>x!==p);dels.push(p.id);prefs.sel=prefs.sel.filter(id=>id!==p.id);save();schedulePush();render()}}])}
